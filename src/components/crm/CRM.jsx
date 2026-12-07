@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { fetchLeads, fetchTouches, touchesByLead, STAGES, CLOSED_STAGES, stageOf, hasDraft } from '../../lib/crm'
+import { fetchLeads, fetchTouches, touchesByLead, coldAllowance, STAGES, CLOSED_STAGES, stageOf, hasDraft } from '../../lib/crm'
 import TodaysActions from './TodaysActions'
 import Pipeline from './Pipeline'
 import LeadTable from './LeadTable'
@@ -63,6 +63,7 @@ export default function CRM() {
   }, [])
 
   const touchMap = useMemo(() => touchesByLead(touches), [touches])
+  const allowance = useMemo(() => coldAllowance(touches, leads || []), [touches, leads])
 
   const stats = useMemo(() => {
     const rows = leads || []
@@ -89,7 +90,7 @@ export default function CRM() {
       {/* Summary strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="Active Contacts" value={stats.total} />
-        <Stat label="Ready to Send" value={stats.ready} accent="#16A34A" />
+        <Stat label="Cold Emails Left Today" value={allowance.paused ? 'On hold' : allowance.left} accent="#16A34A" />
         <Stat label="Overdue Follow-ups" value={stats.overdue} accent="#DC2626" />
         <Stat label="Sessions Held" value={stats.sessions} accent="#A855F7" />
       </div>
@@ -138,7 +139,7 @@ export default function CRM() {
 
       {leads && (
         <>
-          {view === 'today' && <TodaysActions leads={leads} onSelect={setSelected} />}
+          {view === 'today' && <TodaysActions leads={leads} onSelect={setSelected} allowance={allowance} />}
           {view === 'pipeline' && <Pipeline leads={leads} onSelect={setSelected} />}
           {view === 'table' && <LeadTable leads={leads} onSelect={setSelected} touchMap={touchMap} />}
           {view === 'channels' && <Channels leads={leads} touches={touches} onSelect={setSelected} />}
@@ -151,6 +152,7 @@ export default function CRM() {
           onClose={() => setSelected(null)}
           onUpdated={handleUpdated}
           onActivity={handleActivity}
+          allowance={allowance}
         />
       )}
     </div>

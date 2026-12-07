@@ -11,6 +11,8 @@ import {
   leadName,
   stageOf,
   mailtoFor,
+  emailProblem,
+  isColdEmailStep,
   messageStep,
   fetchActivities,
   addActivity,
@@ -20,7 +22,7 @@ import { relativeTime, shortDate, titleize } from '../../lib/format'
 
 // Slide-out panel for a single lead. Edits PATCH the lead via the API and bubble
 // the updated row up through onUpdated so the board/table stay in sync.
-export default function LeadDetail({ lead, onClose, onUpdated, onActivity }) {
+export default function LeadDetail({ lead, onClose, onUpdated, onActivity, allowance }) {
   const [activities, setActivities] = useState([])
   const [loadingActs, setLoadingActs] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -310,6 +312,8 @@ export default function LeadDetail({ lead, onClose, onUpdated, onActivity }) {
               className="input resize-y text-sm"
             />
             <div className="mt-2 flex flex-wrap gap-2">
+              {!(isColdEmailStep(lead) && allowance && allowance.left <= 0) && (
+              <>
               <button onClick={onCopyDraft} disabled={!draft} className="btn">
                 {copied ? 'Copied ✓' : 'Copy'}
               </button>
@@ -318,12 +322,26 @@ export default function LeadDetail({ lead, onClose, onUpdated, onActivity }) {
                   Open in Email
                 </a>
               )}
+              </>
+              )}
               {lead.linkedin_url && (
                 <a href={ensureHttp(lead.linkedin_url)} target="_blank" rel="noreferrer" className="btn">
                   Open LinkedIn
                 </a>
               )}
             </div>
+            {isColdEmailStep(lead) && allowance && allowance.left <= 0 && (
+              <div className="mt-2 text-xs text-muted">
+                {allowance.paused
+                  ? 'Cold email is on hold, so this draft stays here until sending restarts.'
+                  : `You've reached today's cold email limit of ${allowance.daily}. This one can go out on the next sending day.`}
+              </div>
+            )}
+            {lead.contact_email && emailProblem(lead.contact_email) && (
+              <div className="mt-2 text-xs text-bad">
+                Email button hidden because {emailProblem(lead.contact_email)}. Fix the address or use LinkedIn.
+              </div>
+            )}
             <div className="mt-3 text-[11px] uppercase tracking-wider text-muted">Sent on</div>
             <div className="mt-1 flex flex-wrap gap-1.5">
               {SEND_CHANNELS.map((c) => {

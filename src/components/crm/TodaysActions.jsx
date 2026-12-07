@@ -1,86 +1,96 @@
 import { leadName, hasDraft, stageOf, messageStep, STAGE_BY_KEY, CLOSED_STAGES } from '../../lib/crm'
-import { shortDate, daysSince } from '../../lib/format'
+import { daysSince } from '../../lib/format'
 
-// Two action lists: follow-ups that are due/overdue, and captured contacts with
-// a drafted first message that Nour has not sent yet. Daily target: 10 sends.
-export default function TodaysActions({ leads, onSelect }) {
+// Today's Actions (outreach overhaul, 2026-12-06). Cold email is paced: this view
+// only ever shows as many cold messages as today's limit allows, follow-ups first,
+// so the full waiting list never shows. Warm contacts have no limit.
+export default function TodaysActions({ leads, onSelect, allowance }) {
   const now = Date.now()
+  const a = allowance || { paused: true, left: 0, daily: 0, weekly: 0, week: 0, sent: { today: 0, week: 0 } }
+  const isWarm = (l) => l.warm_or_cold === 'warm'
 
-  const overdue = leads
+  const due = leads
     .filter((l) => {
       const t = l.next_followup_at ? new Date(l.next_followup_at).getTime() : NaN
       return !isNaN(t) && t <= now && !CLOSED_STAGES.has(stageOf(l))
     })
-    .sort((a, b) => new Date(a.next_followup_at) - new Date(b.next_followup_at))
+    .sort((x, y) => new Date(x.next_followup_at) - new Date(y.next_followup_at))
 
-  // Warm contacts first, then by capture date.
-  const ready = leads
+  const fresh = leads
     .filter((l) => stageOf(l) === 'captured' && !l.last_contacted_at && hasDraft(l))
-    .sort((a, b) => {
-      const w = (x) => (x.warm_or_cold === 'warm' ? 0 : 1)
-      return w(a) - w(b) || new Date(a.created_at || 0) - new Date(b.created_at || 0)
-    })
-    .slice(0, 30)
+    .sort((x, y) => new Date(x.created_at || 0) - new Date(y.created_at || 0))
 
-  const needsDraft = leads.filter(
-    (l) => stageOf(l) === 'captured' && !l.last_contacted_at && !hasDraft(l),
-  ).length
+  const coldWaiting = [...due.filter((l) => !isWarm(l)), ...fresh.filter((l) => !isWarm(l))]
+  const queue = coldWaiting.slice(0, a.left)
+  const warmList = [...due.filter(isWarm), ...fresh.filter(isWarm)]
+
+  const note = a.paused
+    ? `${coldWaiting.length} cold draft${coldWaiting.length === 1 ? ' is' : 's are'} waiting. They show up here a few at a time once sending restarts.`
+    : `Ramp week ${a.week}: ${a.daily} a day, ${a.weekly} a week. Sent ${a.sent.today} of ${a.daily} today and ${a.sent.week} of ${a.weekly} this week.`
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <ActionCard
-        title="Follow-ups Due"
-        count={overdue.length}
-        accent="#DC2626"
-        empty="No follow-ups due. You're all caught up. 🎉"
-      >
-        {overdue.slice(0, 25).map((l) => {
-          const od = daysSince(l.next_followup_at)
-          return (
+    <div className="space-y-4">
+      {a.paused && (
+        <div className="card" style={{ borderColor: '#F59E0B88' }}>
+          <div className="text-sm font-semibold text-ink">Cold email is on hold</div>
+          <div className="mt-1 text-sm text-muted">
+            No cold email goes out until DKIM is on and the inbox test comes back clean (outreach overhaul, Dec 6). Then it restarts at 5 a day, building to a cap of 15.
+            Warm contacts, partners and clients are fine to email.
+          </div>
+        </div>
+      )}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <ActionCard
+          title={a.paused ? 'Cold email · on hold' : `Cold email · ${a.left} left today`}
+          count={queue.length}
+          accent="#16A34A"
+          note={note}
+          empty={
+            a.paused
+              ? 'Nothing to send while cold email is on hold.'
+              : a.left <= 0
+                ? "You've reached today's limit. The next batch shows up on the next sending day."
+                : 'Nothing drafted yet. The morning lead run adds more.'
+          }
+        >
+          {queue.map((l) => {
+            const od = l.next_followup_at ? daysSince(l.next_followup_at) : null
+            return (
+              <Row key={l.id} lead={l} onSelect={onSelect}>
+                <span className="text-right">
+                  <span className="block whitespace-nowrap text-xs font-semibold text-ink">{messageStep(l).title}</span>
+                  {od !== null && (
+                    <span className="block whitespace-nowrap text-[11px] text-muted">
+                      {od > 0 ? `due ${od}d ago` : 'due today'}
+                    </span>
+                  )}
+                </span>
+              </Row>
+            )
+          })}
+        </ActionCard>
+
+        <ActionCard
+          title="Warm contacts · no limit"
+          count={warmList.length}
+          accent="#F07316"
+          empty="No warm contacts waiting."
+        >
+          {warmList.map((l) => (
             <Row key={l.id} lead={l} onSelect={onSelect}>
-              <span className="text-right">
-                <span className="block whitespace-nowrap text-xs font-semibold text-bad">
-                  {od > 0 ? `${od}d overdue` : 'due today'}
-                </span>
-                <span className="block whitespace-nowrap text-[11px] text-muted">
-                  {messageStep(l).title}
-                  {hasDraft(l) ? ' · drafted' : ' · awaiting draft'}
-                </span>
+              <span className="whitespace-nowrap text-[11px] text-muted">
+                {messageStep(l).title}
+                {hasDraft(l) ? ' · drafted' : ' · awaiting draft'}
               </span>
             </Row>
-          )
-        })}
-      </ActionCard>
-
-      <ActionCard
-        title="Ready to Send · Today's 10"
-        count={ready.length}
-        accent="#16A34A"
-        empty={
-          needsDraft > 0
-            ? `${needsDraft} captured contact${needsDraft === 1 ? '' : 's'} waiting on a draft from the lead agent.`
-            : 'Nothing drafted. Capture more contacts or wait for the morning lead run.'
-        }
-      >
-        {ready.map((l) => (
-          <Row key={l.id} lead={l} onSelect={onSelect}>
-            <span
-              className="whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold"
-              style={{
-                backgroundColor: l.warm_or_cold === 'warm' ? '#F0731622' : '#64748B22',
-                color: l.warm_or_cold === 'warm' ? '#F07316' : '#94A3B8',
-              }}
-            >
-              {l.warm_or_cold === 'warm' ? 'warm' : 'cold'}
-            </span>
-          </Row>
-        ))}
-      </ActionCard>
+          ))}
+        </ActionCard>
+      </div>
     </div>
   )
 }
 
-function ActionCard({ title, count, accent, empty, children }) {
+function ActionCard({ title, count, accent, empty, note, children }) {
   const hasItems = Array.isArray(children) ? children.length > 0 : Boolean(children)
   return (
     <div className="card">
@@ -93,6 +103,7 @@ function ActionCard({ title, count, accent, empty, children }) {
           {count}
         </span>
       </div>
+      {note && <div className="-mt-1 mb-3 text-xs text-muted">{note}</div>}
       {hasItems ? (
         <div className="max-h-80 space-y-1 overflow-y-auto pr-1">{children}</div>
       ) : (

@@ -203,12 +203,88 @@ export function hasDraft(l) {
   return Boolean(l.draft_message && l.draft_message.trim())
 }
 
-// First message is pre-filled into the user's own mail client; nothing is sent
-// by the dashboard itself.
+// Cold email pacing (outreach overhaul, 2026-12-06). Nour asked for hard daily and
+// weekly limits so the dashboard never shows more than he is allowed to send.
+// COLD_RAMP_START = null means cold email is on hold (DKIM + inbox test first).
+// When sending restarts, set it to the restart date, e.g. '2026-12-14':
+// ramp week 1 = 5 a day, week 2 = 10 a day, week 3 on = 15 a day,
+// each week capped at 5 sending days' worth. Follow-ups count toward the cap.
+export const COLD_RAMP_START = null
+const RAMP_DAILY = [5, 10, 15]
+export const COLD_SENDING_PAUSED = !COLD_RAMP_START
+
+function startOfDay(d) {
+  const x = new Date(d)
+  x.setHours(0, 0, 0, 0)
+  return x
+}
+
+export function coldCaps(now = new Date()) {
+  if (!COLD_RAMP_START) return { paused: true, daily: 0, weekly: 0, week: 0 }
+  const start = new Date(`${COLD_RAMP_START}T00:00:00`)
+  const days = Math.floor((startOfDay(now) - start) / 86400000)
+  if (days < 0) return { paused: true, daily: 0, weekly: 0, week: 0 }
+  const week = Math.floor(days / 7) + 1
+  const daily = RAMP_DAILY[Math.min(week, RAMP_DAILY.length) - 1]
+  return { paused: false, daily, weekly: daily * 5, week }
+}
+
+// Cold email sends logged today and this week (Monday to Sunday, local time).
+// Warm contacts never count toward the limit.
+export function coldSendCounts(touches, leads, now = new Date()) {
+  const warm = new Set((leads || []).filter((l) => l.warm_or_cold === 'warm').map((l) => l.id))
+  const dayStart = startOfDay(now)
+  const weekStart = new Date(dayStart)
+  weekStart.setDate(dayStart.getDate() - ((dayStart.getDay() + 6) % 7))
+  let today = 0
+  let week = 0
+  for (const t of touches || []) {
+    if (t.direction !== 'outbound' || t.channel !== 'email' || warm.has(t.lead_id)) continue
+    if (!['first', 'fu1', 'fu2'].includes(t.step)) continue
+    const at = new Date(t.created_at)
+    if (at >= weekStart) week += 1
+    if (at >= dayStart) today += 1
+  }
+  return { today, week }
+}
+
+export function coldAllowance(touches, leads, now = new Date()) {
+  const caps = coldCaps(now)
+  const sent = coldSendCounts(touches, leads, now)
+  const left = caps.paused ? 0 : Math.max(0, Math.min(caps.daily - sent.today, caps.weekly - sent.week))
+  return { ...caps, sent, left }
+}
+
+// A cold email in the three-message sequence (counts toward the daily limit).
+export function isColdEmailStep(l) {
+  return l.warm_or_cold !== 'warm' && ['first', 'fu1', 'fu2'].includes(messageStep(l).key)
+}
+
+// Role and shared mailboxes never get cold email. Matched on the first word of
+// the address (info@, hr.team@, safety-pa@), so personal names like chris@ pass.
+const ROLE_WORDS = new Set(['info', 'help', 'hello', 'contact', 'sales', 'support', 'admin', 'office', 'hr', 'careers', 'jobs', 'recruiting', 'press', 'media', 'marketing', 'team', 'mail', 'enquiries', 'inquiries', 'service', 'customerservice', 'billing', 'accounts', 'noreply', 'no-reply', 'webmaster', 'postmaster', 'reception', 'frontdesk', 'safety', 'ehs', 'training', 'operations', 'plant', 'warehouse'])
+export function emailProblem(email) {
+  const e = (email || '').trim().toLowerCase()
+  const m = e.match(/^([^@\s]+)@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/)
+  if (!m) return 'the address is not a valid email'
+  if (m[2].startsWith('www.')) return 'the domain starts with www.'
+  if (ROLE_WORDS.has(m[1]) || ROLE_WORDS.has(m[1].split(/[._+-]/)[0])) return 'it is a shared or role mailbox'
+  return null
+}
+
+// Drafts may start with a "Subject: ..." line written by the lead agent.
+export function splitDraft(text) {
+  const t = (text || '').replace(/\r/g, '')
+  const m = t.match(/^\s*Subject:[ \t]*(.+)\n+/i)
+  return m ? { subject: m[1].trim(), body: t.slice(m[0].length) } : { subject: '', body: t }
+}
+
+// The message is pre-filled into the user's own mail client; nothing is sent
+// by the dashboard itself. The subject comes from the draft, never a fixed line.
 export function mailtoFor(l) {
-  if (!l.contact_email) return null
+  if (!l.contact_email || emailProblem(l.contact_email)) return null
   const first = (l.first_name || leadName(l).split(' ')[0] || '').trim()
-  const subject = encodeURIComponent(`Quick question about your supervisors' admin load${l.business_name ? ' at ' + l.business_name : ''}`)
-  const body = encodeURIComponent((l.draft_message || `Hi ${first},\n\n`).replace(/\r/g, ''))
-  return `mailto:${l.contact_email}?subject=${subject}&body=${body}`
+  const { subject, body } = splitDraft(l.draft_message || `Hi ${first},\n\n`)
+  const params = [subject ? `subject=${encodeURIComponent(subject)}` : '', `body=${encodeURIComponent(body)}`].filter(Boolean).join('&')
+  return `mailto:${l.contact_email.trim()}?${params}`
 }
