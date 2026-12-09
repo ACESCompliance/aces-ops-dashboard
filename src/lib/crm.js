@@ -209,7 +209,7 @@ export function hasDraft(l) {
 // When sending restarts, set it to the restart date, e.g. '2026-12-14':
 // ramp week 1 = 5 a day, week 2 = 10 a day, week 3 on = 15 a day,
 // each week capped at 5 sending days' worth. Follow-ups count toward the cap.
-export const COLD_RAMP_START = null
+export const COLD_RAMP_START = '2026-12-09' // restarted after DKIM + a 10/10 inbox test (Dec 9)
 const RAMP_DAILY = [5, 10, 15]
 export const COLD_SENDING_PAUSED = !COLD_RAMP_START
 
