@@ -1,9 +1,9 @@
 import { leadName, hasDraft, stageOf, messageStep, STAGE_BY_KEY, CLOSED_STAGES } from '../../lib/crm'
 import { daysSince } from '../../lib/format'
 
-// Today's Actions (outreach overhaul, 2026-12-06). Cold email is paced: this view
-// only ever shows as many cold messages as today's limit allows, follow-ups first,
-// so the full waiting list never shows. Warm contacts have no limit.
+// Today's Actions (outreach overhaul, 2026-12-06). Cold first emails are paced:
+// this view only shows as many new first emails as today's limit allows. Due
+// follow-ups always show (no limit since Dec 14). Warm contacts have no limit.
 export default function TodaysActions({ leads, onSelect, allowance }) {
   const now = Date.now()
   const a = allowance || { paused: true, left: 0, daily: 0, weekly: 0, week: 0, sent: { today: 0, week: 0 } }
@@ -20,13 +20,15 @@ export default function TodaysActions({ leads, onSelect, allowance }) {
     .filter((l) => stageOf(l) === 'captured' && !l.last_contacted_at && hasDraft(l))
     .sort((x, y) => new Date(x.created_at || 0) - new Date(y.created_at || 0))
 
-  const coldWaiting = [...due.filter((l) => !isWarm(l)), ...fresh.filter((l) => !isWarm(l))]
-  const queue = coldWaiting.slice(0, a.left)
+  const coldDue = due.filter((l) => !isWarm(l))
+  const coldFresh = fresh.filter((l) => !isWarm(l))
+  const coldWaiting = [...coldDue, ...coldFresh]
+  const queue = a.paused ? [] : [...coldDue, ...coldFresh.slice(0, a.left)]
   const warmList = [...due.filter(isWarm), ...fresh.filter(isWarm)]
 
   const note = a.paused
     ? `${coldWaiting.length} cold draft${coldWaiting.length === 1 ? ' is' : 's are'} waiting. They show up here a few at a time once sending restarts.`
-    : `Ramp week ${a.week}: ${a.daily} a day, ${a.weekly} a week. Sent ${a.sent.today} of ${a.daily} today and ${a.sent.week} of ${a.weekly} this week.`
+    : `Ramp week ${a.week}: ${a.daily} first emails a day, ${a.weekly} a week. Sent ${a.sent.today} of ${a.daily} today and ${a.sent.week} of ${a.weekly} this week. Follow-ups have no limit.`
 
   return (
     <div className="space-y-4">
@@ -41,7 +43,7 @@ export default function TodaysActions({ leads, onSelect, allowance }) {
       )}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <ActionCard
-          title={a.paused ? 'Cold email · on hold' : `Cold email · ${a.left} left today`}
+          title={a.paused ? 'Cold email · on hold' : `Cold email · ${a.left} first emails left today`}
           count={queue.length}
           accent="#16A34A"
           note={note}
@@ -49,7 +51,7 @@ export default function TodaysActions({ leads, onSelect, allowance }) {
             a.paused
               ? 'Nothing to send while cold email is on hold.'
               : a.left <= 0
-                ? "You've reached today's limit. The next batch shows up on the next sending day."
+                ? "You've reached today's limit for first emails, and no follow-ups are due."
                 : 'Nothing drafted yet. The morning lead run adds more.'
           }
         >

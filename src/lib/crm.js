@@ -225,7 +225,8 @@ export function hasDraft(l) {
 // COLD_RAMP_START = null means cold email is on hold (DKIM + inbox test first).
 // When sending restarts, set it to the restart date, e.g. '2026-12-14':
 // ramp week 1 = 5 a day, week 2 = 10 a day, week 3 on = 15 a day,
-// each week capped at 5 sending days' worth. Follow-ups count toward the cap.
+// each week capped at 5 sending days' worth. Only first emails count toward the
+// cap; follow-ups and replies have no limit (Nour, Dec 14).
 export const COLD_RAMP_START = '2026-12-09' // restarted after DKIM + a 10/10 inbox test (Dec 9)
 const RAMP_DAILY = [5, 10, 15]
 export const COLD_SENDING_PAUSED = !COLD_RAMP_START
@@ -246,8 +247,8 @@ export function coldCaps(now = new Date()) {
   return { paused: false, daily, weekly: daily * 5, week }
 }
 
-// Cold email sends logged today and this week (Monday to Sunday, local time).
-// Warm contacts never count toward the limit.
+// Cold first emails logged today and this week (Monday to Sunday, local time).
+// Follow-ups and warm contacts never count toward the limit.
 export function coldSendCounts(touches, leads, now = new Date()) {
   const warm = new Set((leads || []).filter((l) => l.warm_or_cold === 'warm').map((l) => l.id))
   const dayStart = startOfDay(now)
@@ -257,7 +258,7 @@ export function coldSendCounts(touches, leads, now = new Date()) {
   let week = 0
   for (const t of touches || []) {
     if (t.direction !== 'outbound' || t.channel !== 'email' || warm.has(t.lead_id)) continue
-    if (!['first', 'fu1', 'fu2'].includes(t.step)) continue
+    if (t.step !== 'first') continue
     const at = new Date(t.created_at)
     if (at >= weekStart) week += 1
     if (at >= dayStart) today += 1
@@ -272,9 +273,10 @@ export function coldAllowance(touches, leads, now = new Date()) {
   return { ...caps, sent, left }
 }
 
-// A cold email in the three-message sequence (counts toward the daily limit).
+// A cold first email (the only kind that counts toward the daily limit;
+// follow-ups have no limit since Dec 14).
 export function isColdEmailStep(l) {
-  return l.warm_or_cold !== 'warm' && ['first', 'fu1', 'fu2'].includes(messageStep(l).key)
+  return l.warm_or_cold !== 'warm' && messageStep(l).key === 'first'
 }
 
 // Role and shared mailboxes never get cold email. Matched on the first word of
