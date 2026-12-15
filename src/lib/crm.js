@@ -63,6 +63,23 @@ export async function updateLead(leadId, fields) {
   return (await unwrap(res)).lead
 }
 
+// ---- email approval queue -------------------------------------------------
+
+export async function fetchQueue() {
+  const res = await fetch(`${API_BASE}/api/crm?queue=1`, { headers: keyHeaders() })
+  return unwrap(res)
+}
+
+// Ticks (approve=true) or unticks (approve=false) the approve box. Sends nothing.
+export async function setApproval(queueIds, approve) {
+  const res = await fetch(`${API_BASE}/api/crm`, {
+    method: 'PATCH',
+    headers: { ...keyHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ queue_ids: queueIds, approve }),
+  })
+  return (await unwrap(res)).updated || []
+}
+
 // ---- shared CRM config + helpers ----------------------------------------
 
 // v2 pipeline (Oct 2026): AI-adoption practice for multi-site manufacturers.

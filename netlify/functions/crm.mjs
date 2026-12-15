@@ -8,6 +8,12 @@
 //   GET  /api/crm?touches=1        → { touches: [...] }          (every outreach touch and reply since the v2 reset)
 //   POST /api/crm                  → add an activity             (password-protected)
 //   PUT  /api/crm                  → update lead fields          (password-protected)
+//   GET  /api/crm?queue=1          → { queue, sending }          (emails waiting for approval)
+//   PATCH /api/crm                 → tick or untick approve on queued emails
+//
+// PATCH body: { queue_ids: [uuid, ...], approve: true|false }
+//   Only the approve box changes, and only on unsent emails that are pending or
+//   approved. Nothing here sends; the Auto-Sender reads approved rows at 7 AM.
 //
 // POST body: { lead_id, activity_type, description, channel?, direction?, step? }
 //   channel: email | linkedin | phone | text | in_person | other
@@ -80,6 +86,53 @@ async function fetchAll(table, columns, order, filters = {}) {
   return rows
 }
 
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// Emails the lead agent drafted (Dec 2026 onward) that wait for approval or
+// for the 7 AM send. Older July-August rows are retired and never shown.
+const QUEUE_COLUMNS = [
+  'id', 'lead_id', 'business_name', 'recipient_name', 'recipient_email',
+  'email_subject', 'email_body', 'status', 'approve', 'approved_at', 'created_at',
+].join(',')
+
+async function fetchQueue() {
+  const params = new URLSearchParams({
+    select: QUEUE_COLUMNS,
+    channel: 'eq.email',
+    status: 'in.(pending,approved)',
+    sent_at: 'is.null',
+    created_at: 'gte.2026-12-01T00:00:00Z',
+    order: 'created_at.asc',
+  })
+  const res = await fetch(`${REST}/outreach_queue?${params.toString()}`, { headers: supaHeaders() })
+  if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 160)}`)
+  const queue = await res.json()
+
+  const sres = await fetch(
+    `${REST}/outreach_settings?select=key,value&key=in.(sending_enabled,postal_address,signature_block,optout_line)`,
+    { headers: supaHeaders() },
+  )
+  const settings = sres.ok ? Object.fromEntries((await sres.json()).map((r) => [r.key, r.value])) : {}
+  const sentParams = new URLSearchParams({
+    select: 'id',
+    status: 'eq.sent',
+    sent_at: `gte.${new Date(Date.now() - 7 * 86400000).toISOString()}`,
+  })
+  const cres = await fetch(`${REST}/outreach_queue?${sentParams.toString()}`, { headers: supaHeaders() })
+  const sent7d = cres.ok ? (await cres.json()).length : null
+  return {
+    queue,
+    sending: {
+      enabled: settings.sending_enabled === 'true',
+      hasAddress: (settings.postal_address || '').trim() !== '',
+      signature: settings.signature_block || '',
+      optout: settings.optout_line || '',
+      sent7d,
+    },
+  }
+}
+
 function authorized(req) {
   const provided = req.headers.get('x-ops-key') || ''
   return OPS_PASSWORD !== '' && provided === OPS_PASSWORD
@@ -101,6 +154,10 @@ export default async (req) => {
   try {
     // ---- GET: leads list, or one lead's activity timeline -----------------
     if (method === 'GET') {
+      // Email approval queue for the Approve tab.
+      if (url.searchParams.get('queue') === '1') {
+        return json({ ...(await fetchQueue()), fetchedAt: new Date().toISOString() })
+      }
       // Activity summary for the Home tab: touches by type over the last 7 / 30 days
       // and all-time since the v2 reset (2026-10-18).
       if (url.searchParams.get('summary') === '1') {
@@ -225,6 +282,32 @@ export default async (req) => {
       if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 200)}`)
       const updated = (await res.json())[0] || null
       return json({ lead: updated })
+    }
+
+    // ---- PATCH: tick or untick approve on queued emails --------------------
+    if (method === 'PATCH') {
+      if (!authorized(req)) return json({ error: 'Unauthorized' }, 401)
+      const body = await req.json().catch(() => ({}))
+      const ids = Array.isArray(body.queue_ids) ? body.queue_ids : body.queue_id ? [body.queue_id] : []
+      if (typeof body.approve !== 'boolean') return json({ error: 'approve must be true or false.' }, 400)
+      if (ids.length === 0 || ids.length > 50 || !ids.every((x) => UUID_RE.test(String(x)))) {
+        return json({ error: 'queue_ids must be 1 to 50 valid ids.' }, 400)
+      }
+      const params = new URLSearchParams({
+        id: `in.(${ids.join(',')})`,
+        status: 'in.(pending,approved)',
+        sent_at: 'is.null',
+        channel: 'eq.email',
+      })
+      const res = await fetch(`${REST}/outreach_queue?${params.toString()}`, {
+        method: 'PATCH',
+        headers: supaHeaders({ 'Content-Type': 'application/json', Prefer: 'return=representation' }),
+        // Only the approve box. A database trigger moves status pending <-> approved.
+        body: JSON.stringify({ approve: body.approve }),
+      })
+      if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 200)}`)
+      const rows = await res.json()
+      return json({ updated: rows.map((r) => ({ id: r.id, status: r.status, approve: r.approve, approved_at: r.approved_at })) })
     }
 
     return json({ error: `Method ${method} not allowed.` }, 405)

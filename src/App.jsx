@@ -17,6 +17,7 @@ import AuditsList from './components/AuditsList'
 import AuditDetail from './components/AuditDetail'
 import Trends from './components/Trends'
 import Outreach from './components/Outreach'
+import ApproveEmails from './components/ApproveEmails'
 import { SectionHeader } from './components/ui'
 import { isAuthed } from './lib/auth'
 import { fetchData } from './lib/api'
@@ -28,6 +29,7 @@ import { useRoute, href } from './lib/router'
 const TABS = [
   { key: '', label: 'Home' },
   { key: 'crm', label: 'CRM' },
+  { key: 'approve', label: 'Approve Emails' },
   { key: 'legacy', label: 'v1 Archive' },
 ]
 const LEGACY_SECTIONS = new Set(['legacy', 'sites', 'audits', 'trends', 'outreach'])
@@ -71,7 +73,7 @@ export default function App() {
 
   const section = route[0] || ''
   const id = route[1] || null
-  const activeTab = LEGACY_SECTIONS.has(section) ? 'legacy' : section === 'crm' ? 'crm' : ''
+  const activeTab = LEGACY_SECTIONS.has(section) ? 'legacy' : ['crm', 'approve'].includes(section) ? section : ''
   const isLegacy = LEGACY_SECTIONS.has(section)
 
   return (
@@ -111,6 +113,7 @@ export default function App() {
 
         {section === '' && <Home />}
         {section === 'crm' && <CRM />}
+        {section === 'approve' && <ApproveEmails />}
 
         {isLegacy && (
           <>
